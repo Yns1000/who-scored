@@ -2,61 +2,72 @@
 require_once 'Database.php';
 
 class MatchModel {
-    private $pdo;
-
+    private PDO $pdo;
     public function __construct() {
         $this->pdo = Database::getConnection();
     }
-
-    /**
-     * On crée un match avec un insert pour deux clubs
-     */
-    public function createMatch($club1, $club2) {
-        $stmt = $this->pdo->prepare("INSERT INTO matches (club1, club2) VALUES (?, ?)");
-        $stmt->execute([$club1, $club2]);
+    public function createMatch(int $club1Id, int $club2Id): void {
+        $stmt = $this->pdo->prepare("INSERT INTO matches (club1_id, club2_id) VALUES (?, ?)");
+        $stmt->execute([$club1Id, $club2Id]);
     }
-
-    /**
-     * On récupère le match en cours (non terminé)
-     */
     public function getCurrentMatch() {
-        $stmt = $this->pdo->query("SELECT * FROM matches WHERE is_finished = 0 ORDER BY id DESC LIMIT 1");
+        $stmt = $this->pdo->query("
+            SELECT m.*, c1.name AS club1_name, c2.name AS club2_name
+            FROM matches m
+            JOIN clubs c1 ON m.club1_id = c1.id
+            JOIN clubs c2 ON m.club2_id = c2.id
+            WHERE m.is_finished = 0 
+            ORDER BY m.id DESC LIMIT 1
+        ");
         return $stmt->fetch();
     }
-
-    /**
-     * On récupère tous les matchs terminés pour l'historique
-     */
-    public function getHistory() {
-        $stmt = $this->pdo->query("SELECT * FROM matches WHERE is_finished = 1 ORDER BY id DESC");
+    public function getHistory(): array {
+        $stmt = $this->pdo->query("
+            SELECT m.*, c1.name AS club1_name, c2.name AS club2_name
+            FROM matches m
+            JOIN clubs c1 ON m.club1_id = c1.id
+            JOIN clubs c2 ON m.club2_id = c2.id
+            WHERE m.is_finished = 1 
+            ORDER BY m.id DESC
+        ");
         return $stmt->fetchAll();
     }
+    public function addScorer(int $matchId, int $teamSide, int $playerId): void {
+        $stmt = $this->pdo->prepare("INSERT INTO scorers (match_id, team_side, player_id) VALUES (?, ?, ?)");
+        $stmt->execute([$matchId, $teamSide, $playerId]);
 
-    /**
-     * Ajoute un buteur à un match et met à jour le score.
-     */
-    public function addScorer($matchId, $team, $player) {
-        $stmt = $this->pdo->prepare("INSERT INTO scorers (match_id, team_side, player_name) VALUES (?, ?, ?)");
-        $stmt->execute([$matchId, $team, $player]);
-
-        $scoreField = $team === 1 ? 'score1' : 'score2';
-        $this->pdo->query("UPDATE matches SET $scoreField = $scoreField + 1 WHERE id = $matchId");
+        $scoreField = $teamSide === 1 ? 'score1' : 'score2';
+        $stmtUpdate = $this->pdo->prepare("UPDATE matches SET $scoreField = $scoreField + 1 WHERE id = ?");
+        $stmtUpdate->execute([$matchId]);
     }
-
-    /**
-     * Récupère les buteurs d'un match.
-     */
-    public function getScorers($matchId) {
-        $stmt = $this->pdo->prepare("SELECT * FROM scorers WHERE match_id = ?");
+    public function getScorers(int $matchId): array {
+        $stmt = $this->pdo->prepare("
+            SELECT s.*, p.full_name AS player_name
+            FROM scorers s
+            JOIN players p ON s.player_id = p.id
+            WHERE s.match_id = ?
+        ");
         $stmt->execute([$matchId]);
         return $stmt->fetchAll();
     }
-
-    /**
-     * Termine un match en mettant à jour son statut.
-     */
-    public function endMatch($matchId) {
+    public function endMatch(int $matchId): void {
         $stmt = $this->pdo->prepare("UPDATE matches SET is_finished = 1 WHERE id = ?");
         $stmt->execute([$matchId]);
+    }
+    public function updateMatch(int $id, int $club1Id, int $club2Id, int $score1, int $score2): void {
+        $stmt = $this->pdo->prepare("UPDATE matches SET club1_id = ?, club2_id = ?, score1 = ?, score2 = ? WHERE id = ?");
+        $stmt->execute([$club1Id, $club2Id, $score1, $score2, $id]);
+    }
+    public function deleteMatch(int $id): void {
+        $stmt = $this->pdo->prepare("DELETE FROM matches WHERE id = ?");
+        $stmt->execute([$id]);
+    }
+    public function deleteScorer(int $scorerId, int $matchId, int $teamSide): void {
+        $stmt = $this->pdo->prepare("DELETE FROM scorers WHERE id = ?");
+        $stmt->execute([$scorerId]);
+
+        $scoreField = $teamSide === 1 ? 'score1' : 'score2';
+        $stmtUpdate = $this->pdo->prepare("UPDATE matches SET $scoreField = GREATEST($scoreField - 1, 0) WHERE id = ?");
+        $stmtUpdate->execute([$matchId]);
     }
 }
